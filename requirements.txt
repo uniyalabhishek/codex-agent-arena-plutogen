@@ -1,0 +1,3 @@
+appworld
+python-dotenv
+httpx              # OpenRouter + HydraDB calls (no litellm -> keeps appworld's pydantic v1)
