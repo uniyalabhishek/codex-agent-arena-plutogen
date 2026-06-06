@@ -13,6 +13,7 @@ Feature flags:
   INJECT_CATALOG       inject the full 457-API catalog into the system prompt
   PLAYBOOK_ROUTER      inject a compact generic workflow plan selected from task text
   SELF_VERIFY          require a verification code block before complete_task
+  COMPLETE_GUARD       block premature complete_task on generic mutation/answer traits
   MODEL                openrouter/meta-llama/llama-3.3-70b-instruct (scored) |
                        groq/llama-3.3-70b-versatile
   MAX_OUTPUT_TOKENS    per-reply cap (default 2048); TEMPERATURE (default 0)
@@ -146,7 +147,7 @@ def main() -> None:
     if os.environ.get("INJECT_DEMOS", "1") == "1":  # default ON: +24 TGC on Llama via HydraDB demos
         retriever = build_default(k=int(os.environ.get("DEMO_K", "2")))
         if retriever is not None:
-            features.append(f"demos(k={retriever.k})")
+            features.append(f"demos(k={retriever.k},{retriever.__class__.__name__})")
     playbook_renderer = None
     if os.environ.get("PLAYBOOK_ROUTER", "1") == "1":
         playbook_renderer = render_playbook
@@ -175,6 +176,12 @@ def main() -> None:
     dt = time.time() - t0
     print(f"\nDone in {dt:.0f}s. completed_loop={completed}/{len(task_ids)} "
           f"(note: loop-completion != graded TGC). Outputs in experiments/outputs/{experiment}/", flush=True)
+    if retriever is not None and hasattr(retriever, "hydra_calls"):
+        print(
+            f"Retriever stats: hydra_calls={getattr(retriever, 'hydra_calls', 0)} "
+            f"fallbacks={getattr(retriever, 'fallbacks', 0)}",
+            flush=True,
+        )
     print(f"Evaluate with:  appworld evaluate {experiment} {dataset}", flush=True)
 
 

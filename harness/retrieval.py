@@ -87,15 +87,33 @@ def render_demos(hits: list[tuple[float, dict]], max_solution_chars: int = 2600)
         "values or assume the same items exist.\n"
     ]
     for n, (score, d) in enumerate(hits, 1):
-        sol = d["solution"].strip()
-        if len(sol) > max_solution_chars:
-            sol = sol[:max_solution_chars] + "\n# ...(truncated)"
+        sol = _trim_solution(d["solution"], max_solution_chars)
+        apps = ", ".join(d.get("required_apps") or []) or "unknown"
+        apis = ", ".join((d.get("required_apis") or [])[:10])
+        if len(d.get("required_apis") or []) > 10:
+            apis += ", ..."
         parts.append(
             f"\n## Example {n} (similarity {score:.2f})\n"
+            f"Apps: {apps}\n"
+            f"Key APIs: {apis or 'unknown'}\n"
             f"Task: {d['instruction']}\n"
-            f"Correct solution:\n```python\n{sol}\n```\n"
+            f"Correct solution pattern:\n```python\n{sol}\n```\n"
         )
     return "".join(parts)
+
+
+def _trim_solution(solution: str, limit: int) -> str:
+    """Preserve both setup and final verification/complete_task code."""
+    sol = solution.strip()
+    if len(sol) <= limit:
+        return sol
+    head_budget = max(800, limit // 2)
+    tail_budget = max(800, limit - head_budget)
+    return (
+        sol[:head_budget].rstrip()
+        + "\n# ... middle omitted; preserve approach, not values ...\n"
+        + sol[-tail_budget:].lstrip()
+    )
 
 
 def _load_demos(path: str) -> list[dict]:

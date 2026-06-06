@@ -6,7 +6,3 @@
 ["INSERT INTO alarms (repeat_days, created_at, record_hash, user_id, time, label, enabled, snooze_minutes, vibration) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",["[\"tuesday\"]","2023-05-20 09:05:10.000000","2IwDuQIArcM=",87,"15:30","One-on-One with Tracy",1,15,1],false]
 ["INSERT INTO alarms (repeat_days, created_at, record_hash, user_id, time, label, enabled, snooze_minutes, vibration) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",["[\"tuesday\"]","2023-05-09 08:20:32.000000","f1VSNzIfvME=",87,"09:30","One-on-One with Thomas",1,15,1],false]
 ["INSERT INTO alarms (repeat_days, created_at, record_hash, user_id, time, label, enabled, snooze_minutes, vibration) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",["[\"monday\"]","2023-05-11 10:14:00.000000","GF+7B/77gEc=",87,"15:00","One-on-One with Brian",1,15,1],false]
-["UPDATE alarms SET record_hash=?, enabled=? WHERE alarms.id = ?",["mq0gwYsb+WE=",0,743],false]
-["UPDATE alarms SET record_hash=?, enabled=? WHERE alarms.id = ?",["bFq7sgBNAdA=",0,744],false]
-["UPDATE alarms SET record_hash=?, enabled=? WHERE alarms.id = ?",["mHbgW5njN20=",0,746],false]
-["UPDATE alarms SET record_hash=?, enabled=? WHERE alarms.id = ?",["25fwJtDt0m8=",0,745],false]

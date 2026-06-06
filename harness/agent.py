@@ -14,8 +14,6 @@ import json
 import os
 import re
 
-from harness.strategies import strategy_code
-
 # Prefer a complete ```python ... ``` block; fall back to a partial/open one.
 _FULL_CODE = re.compile(r"```(?:python)?\s*\n(.*?)```", re.S)
 _PARTIAL_CODE = re.compile(r"```(?:python)?\s*\n(.*)", re.S)
@@ -74,7 +72,13 @@ _READBACK_RE = re.compile(
 )
 
 
-def _completion_guard(code: str, traits: dict, mutation_seen: bool, verified_after_mutation: bool) -> str | None:
+def _completion_guard(
+    code: str,
+    traits: dict,
+    mutation_seen: bool,
+    verified_after_mutation: bool,
+    seen_code: str,
+) -> str | None:
     """Return a nudge if a proposed complete_task call is premature.
 
     This is a generic safety valve for weak models. It does not inspect task IDs
@@ -96,19 +100,64 @@ def _completion_guard(code: str, traits: dict, mutation_seen: bool, verified_aft
             "call apis.supervisor.complete_task(answer=value)."
         )
     if traits.get("mutates_state"):
+        workflow = traits.get("workflow")
+        all_code = seen_code + "\n" + code
+        required_api_nudge = _required_workflow_api_nudge(workflow, all_code)
+        if required_api_nudge is not None:
+            return required_api_nudge
         code_has_mutation = bool(_MUTATING_API_RE.search(code))
         code_has_readback = bool(_READBACK_RE.search(code))
+        code_has_assert = "assert " in code or "raise AssertionError" in code
         if not (mutation_seen or code_has_mutation):
             return (
                 "This task requires a state change, but I have not seen a write API "
                 "call yet. Do not complete. Inspect the exact write API docs, perform "
                 "the requested mutation, read back the affected records, then complete."
             )
-        if not (verified_after_mutation or code_has_readback):
+        if not (verified_after_mutation or (code_has_readback and code_has_assert)):
             return (
-                "Before complete_task, verify the state change. Run one code block that "
-                "reads back the affected app records through app APIs and asserts or prints "
-                "the changed ids/fields. Then complete in the following step."
+                "Before complete_task, verify the state change with assertions, not just prints. "
+                "Run one code block that reads back the affected app records through app APIs and "
+                "uses assert statements on the exact changed ids/fields/counts. Then complete."
+            )
+    return None
+
+
+def _required_workflow_api_nudge(workflow: str | None, all_code: str) -> str | None:
+    """Require the core mutation API for broad workflow families.
+
+    This is still generic: it depends only on workflow/app family, never task id,
+    final answer, or private expected values.
+    """
+    if workflow == "shopping_order" and "apis.amazon.place_order" not in all_code:
+        return (
+            "This is an Amazon buy/order/purchase task. Cart changes are not enough. "
+            "Inspect `amazon.place_order`, place the order with a real address and payment card, "
+            "then read back the created order/order_items and assert the product ids, quantities, "
+            "and address before complete_task."
+        )
+    if workflow == "gmail_draft_or_send":
+        lower = all_code.lower()
+        if "draft" in lower and "apis.gmail.create_draft" not in all_code and "apis.gmail.update_draft" not in all_code:
+            return (
+                "This Gmail workflow requires draft records. Sending emails is not enough when "
+                "the task asks for drafts or scheduled reminder emails. Use `gmail.create_draft` "
+                "or `gmail.update_draft`, then read back the drafts and assert subject/body/"
+                "recipients/scheduled_send_at before complete_task."
+            )
+    if workflow == "phone_alarm" and "apis.phone.update_alarm" not in all_code:
+        return (
+            "This phone alarm task requires updating existing alarms. Inspect `phone.update_alarm`, "
+            "update the matching alarm ids, then read back those same ids and assert their enabled/"
+            "time/label fields before complete_task."
+        )
+    if workflow == "money_splitwise_venmo":
+        lower = all_code.lower()
+        if "splitwise" in lower and "apis.splitwise.record_expense" not in all_code:
+            return (
+                "This Splitwise workflow requires `splitwise.record_expense`; downloading or reading "
+                "bills is not enough. Record the expenses, read back the created expenses/shares, "
+                "and assert group, payer, descriptions, amounts, and members before complete_task."
             )
     return None
 
@@ -143,27 +192,15 @@ class ReActAgent:
 
     def solve(self, world) -> bool:
         """Run the loop on one task. Returns True if the task was completed."""
-        if os.environ.get("DETERMINISTIC_STRATEGIES", "1") == "1":
-            code = strategy_code(world.task.instruction)
-            if code:
-                output = world.execute(code)
-                if world.task_completed():
-                    return True
-                # Fall through to ReAct with the failed strategy output visible.
-                strategy_msg = self._observation(output)
-            else:
-                strategy_msg = ""
-        else:
-            strategy_msg = ""
-
         system = _render_preamble(self.preamble, world) + self.system_addendum
         instruction = world.task.instruction
         traits = {}
         if self.playbook_renderer is not None:
             system += self.playbook_renderer(instruction)
             try:
-                from harness.playbooks import infer_task_traits
+                from harness.playbooks import expected_workflow, infer_task_traits
                 traits = infer_task_traits(instruction)
+                traits["workflow"] = expected_workflow(instruction)
             except Exception:
                 traits = {}
         if self.retriever is not None:
@@ -178,17 +215,11 @@ class ReActAgent:
             "Begin. Remember: exactly one python code block per turn."
         )
         messages: list[dict] = [{"role": "user", "content": task_msg}]
-        if strategy_msg:
-            messages.append({
-                "role": "user",
-                "content": "A deterministic workflow attempt ran first but did not complete. "
-                           "Use this output to recover, avoid duplicate side effects, and continue.\n"
-                           + strategy_msg,
-            })
 
         no_code_streak = 0
         mutation_seen = False
         verified_after_mutation = False
+        seen_code = ""
         for _ in range(self.max_steps):
             reply = self.model.complete(system, messages)
             code = find_code_block(reply)
@@ -205,8 +236,8 @@ class ReActAgent:
 
             no_code_streak = 0
             guard = None
-            if os.environ.get("COMPLETE_GUARD", "0") == "1":
-                guard = _completion_guard(code, traits, mutation_seen, verified_after_mutation)
+            if os.environ.get("COMPLETE_GUARD", "1") == "1":
+                guard = _completion_guard(code, traits, mutation_seen, verified_after_mutation, seen_code)
             if guard is not None:
                 messages.append({"role": "assistant", "content": f"```python\n{code}\n```"})
                 messages.append({"role": "user", "content": guard})
@@ -214,11 +245,14 @@ class ReActAgent:
 
             code_has_mutation = bool(_MUTATING_API_RE.search(code))
             code_has_readback = bool(_READBACK_RE.search(code))
+            code_has_assert = "assert " in code or "raise AssertionError" in code
             output = world.execute(code)
-            if code_has_mutation:
+            code_succeeded = "Traceback" not in output and "Execution failed" not in output
+            seen_code += "\n" + code
+            if code_has_mutation and code_succeeded:
                 mutation_seen = True
-                verified_after_mutation = code_has_readback
-            elif mutation_seen and code_has_readback:
+                verified_after_mutation = code_has_readback and code_has_assert
+            elif mutation_seen and code_has_readback and code_has_assert and code_succeeded:
                 verified_after_mutation = True
             messages.append({"role": "assistant", "content": f"```python\n{code}\n```"})
             messages.append({"role": "user", "content": self._observation(output)})

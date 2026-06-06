@@ -1,15 +1,8 @@
 {
-    "file_system": {
-        "File": 12,
-        "Directory": 4
-    },
-    "gmail": {
-        "Attachment": 12
-    },
     "splitwise": {
         "Expense": 24,
-        "ExpenseShare": 18,
-        "Notification": 12
+        "ExpenseShare": 20,
+        "Notification": 14
     },
     "supervisor": {
         "Task": 1
